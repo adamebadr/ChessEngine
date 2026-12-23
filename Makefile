@@ -1,5 +1,5 @@
 CXX = g++
-CXXFLAGS = -std=c++17 -Iinclude -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter
+CXXFLAGS = -std=c++17 -Iinclude -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -O3 -march=native
 
 TARGET = chess
 BUILD_DIR = build

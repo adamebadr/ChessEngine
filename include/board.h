@@ -6,6 +6,7 @@
 #include <vector>
 
 class Notation;
+class Engine;
 
 enum Color : uint8_t {
     WHITE,
@@ -72,6 +73,7 @@ private:
     void generateMoves(int sq, std::vector<Move>& moves) const;
 
     friend class Notation;
+    friend class Engine;
 public:
     // Board(); 
 
@@ -88,10 +90,6 @@ public:
     void makeMove(const Move& move);
     void undoMove();
     void legalMoves(int sq, std::vector<Move>& moves);
-
-    int evaluate() const;
-    int alphaBeta(int depth, int alpha, int beta, int ply);
-    bool bestMove(int depth, Move& best);
 
     void print() const;
 };

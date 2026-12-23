@@ -119,7 +119,7 @@ bool Notation::fromLongNotation(const std::string& notation, const Board& board,
     int to = t_rank * 8 + t_file;
 
     Piece self = board.getPiece(board.toMove, from);
-    if (self==Piece::EMPTY) return false;
+    if (self==EMPTY) return false;
 
     Color opp = (board.toMove == WHITE) ? BLACK : WHITE;
     bool capture = (board.getPiece(opp, to) != EMPTY);
