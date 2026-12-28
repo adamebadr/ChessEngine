@@ -1,36 +1,16 @@
 #pragma once
 
+#include "notation.h"
 #include <cstdint>
-#include <immintrin.h>
-#include <string>
 #include <vector>
 
-class Notation;
-class Engine;
-
-enum Color : uint8_t {
-    WHITE,
-    BLACK
-};
-enum Piece : uint8_t {
-    PAWN,
-    BISHOP,
-    KNIGHT,
-    ROOK,
-    QUEEN,
-    KING,
-    EMPTY
-};
-enum Castle : uint8_t {
-    WHITE_KING  = 1,
-    WHITE_QUEEN = 2,
-    BLACK_KING  = 4,
-    BLACK_QUEEN = 8
-};
+enum Color : uint8_t { WHITE, BLACK };
+enum Piece : uint8_t { PAWN, BISHOP, KNIGHT, ROOK, QUEEN, KING, EMPTY };
+enum Castle : uint8_t { WHITE_KING = 1, WHITE_QUEEN = 2, BLACK_KING = 4, BLACK_QUEEN = 8 };
 
 struct Move {
-    int from = -1;
-    int to = -1;
+    uint8_t from = -1;
+    uint8_t to = -1;
     Piece self = EMPTY;
     Piece promo = EMPTY;
     bool capture = false;
@@ -38,58 +18,68 @@ struct Move {
     bool castle = false;
 
     Move() = default;
-    Move(int f, int t, Piece s, bool cap = false, bool e = false, bool c = false, Piece p = EMPTY)
+    Move(uint8_t f, uint8_t t, Piece s, bool cap = false, bool e = false, bool c = false,
+            Piece p = EMPTY)
         : from(f), to(t), self(s), promo(p), capture(cap), ep(e), castle(c) {}
-    Move(const Move& base, Piece p) : from(base.from), to(base.to), self(base.self), promo(p),
-          capture(base.capture), ep(base.ep), castle(base.castle) {}
+    Move(const Move &base, Piece p)
+        : from(base.from), to(base.to), self(base.self), promo(p), capture(base.capture),
+          ep(base.ep), castle(base.castle) {}
 };
 
 struct Undo {
     Move move{};
     Piece captured = EMPTY;
-    int epSquare = -1;
+    uint8_t epSquare = 64;
     uint8_t castling = 0;
     uint8_t halfmove = 0;
+    uint64_t key = 0;
 };
 
-
-class Board {
+class Board { // TODO: Stalemate check.
 private:
     uint64_t pieces[2][6]{};
+    uint64_t occ[2]{};
     Color toMove = WHITE;
     uint8_t castling = 0;
-    int epSquare = 64;
+    uint8_t epSquare = 64;
     uint8_t halfmove = 0;
     uint16_t fullmove = 1;
 
-    static constexpr const char* pcs = "pbnrqk";
-    
     std::vector<Undo> history;
+    uint64_t key = 0;
 
-    void putPiece(Color c, Piece t, int sq);
-    void removePiece(Color c, Piece t, int sq);
+    void putPiece(Color c, Piece t, uint8_t sq);
+    void removePiece(Color c, Piece t, uint8_t sq);
 
-    void slide(int sq, const int* dirs, Piece p, std::vector<Move>& moves, int n) const;
-    void generateMoves(int sq, std::vector<Move>& moves) const;
+    void slide(uint8_t sq, const int *dirs, Piece p, std::vector<Move> &moves, int n) const;
+    void generateMoves(uint8_t sq, std::vector<Move> &moves) const;
 
-    friend class Notation;
-    friend class Engine;
+    friend bool Notation::fromFen(const std::string &fen, Board &board);
+
 public:
-    // Board(); 
+    // Board();
+    static constexpr const char *pcs = "pbnrqk";
 
     void reset();
 
-    Piece getPiece(Color c, int sq) const;
-    bool isEmpty(int sq) const;
-    bool isOpp(int sq) const;
-    bool isSame(int sq) const;
-    bool sqAttacked(int sq) const;
+    Color current() const { return toMove; }
+    uint64_t occupied(Color c) { return occ[c]; }
+    uint8_t enPassant() const { return epSquare; }
+    uint64_t pieceBB(Color c, Piece t) const { return pieces[c][t]; }
+    uint64_t hashKey() const { return key; }
+
+    bool isEmpty(uint8_t sq) const { return !(((occ[0] | occ[1]) >> sq) & 1); }
+    bool isOpp(uint8_t sq) const { return (occ[toMove == WHITE ? BLACK : WHITE] >> sq) & 1; };
+    bool isSame(uint8_t sq) const { return (occ[toMove] >> sq) & 1; };
+
+    Piece getPiece(Color c, uint8_t sq) const;
+    bool sqAttacked(uint8_t sq) const;
     bool isChecked();
     bool isCheckmate();
 
-    void makeMove(const Move& move);
+    void makeMove(const Move &move);
     void undoMove();
-    void legalMoves(int sq, std::vector<Move>& moves);
+    void legalMoves(uint8_t sq, std::vector<Move> &moves);
 
     void print() const;
 };

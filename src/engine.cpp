@@ -1,46 +1,39 @@
 #include "engine.h"
 #include "board.h"
 #include <algorithm>
+#include <fstream>
 
-struct MoveScore {
-    Move move;
-    int score;
-};
-
-int Engine::moveScore(const Move& move) const {
+int Engine::moveScore(const Move &move) const {
     static const int val[6] = {100, 330, 320, 500, 900, 0};
     int score = 0;
     if (move.capture) {
-        Piece captured = boardptr->getPiece((boardptr->toMove==WHITE) ? BLACK : WHITE, move.to);
-        if (captured==EMPTY) captured = PAWN;
+        Piece captured = board.getPiece((board.current() == WHITE) ? BLACK : WHITE, move.to);
+        if (captured == EMPTY) { captured = PAWN; }
         score += 10000 + val[captured] * 10 - val[move.self];
     }
-    if (move.promo!=EMPTY) 
-        score += 9000 + val[move.promo];
+    if (move.promo != EMPTY) { score += 9000 + val[move.promo]; }
     return score;
 }
 
-void Engine::generateMoveScores(std::vector<MoveScore>& moveScores) const {
+void Engine::generateMoveScores(std::vector<MoveScore> &moveScores) {
     std::vector<Move> rawMoves;
-    for (int i=0; i<64; i++) 
-        boardptr->legalMoves(i, rawMoves);
+    for (uint64_t bb = board.occupied(board.current()); bb; bb &= bb - 1) {
+        board.legalMoves(__builtin_ctzll(bb), rawMoves);
+    }
 
     moveScores.reserve(rawMoves.size());
-    for (Move& move : rawMoves) 
-        moveScores.push_back(MoveScore{move, moveScore(move)});
+    for (Move &move : rawMoves) { moveScores.push_back(MoveScore{move, moveScore(move)}); }
 }
 
-void Engine::pickNext(std::vector<MoveScore>& moves, size_t start) const {
+void Engine::pickNext(std::vector<MoveScore> &moves, size_t start) const {
     size_t best = start;
-    for (size_t j = start + 1; j < moves.size(); ++j) 
-        if (moves[j].score > moves[best].score) 
-            best = j;
-        
-    if (best != start) 
-        std::swap(moves[start], moves[best]);
+    for (size_t j = start + 1; j < moves.size(); j++) {
+        if (moves[j].score > moves[best].score) { best = j; }
+    }
+    if (best != start) { std::swap(moves[start], moves[best]); }
 }
-
-int Engine::evaluate() const { // Evaluation by position to be improved later
+int Engine::evaluate() const { // TODO: Evaluation by position to be improved later
+    // clang-format off
     int pst[6][64] = {
         // PAWN
         {
@@ -109,46 +102,49 @@ int Engine::evaluate() const { // Evaluation by position to be improved later
             0,  16,  16, -10, -10,  16,  16,   0
         }
     };
+    // clang-format on
     static const int val[6] = {100, 330, 320, 500, 900, 0};
     int score = 0;
+
     for (int t = 0; t < 6; t++) {
-        uint64_t w = boardptr->pieces[WHITE][t];
+        uint64_t w = board.pieceBB(WHITE, static_cast<Piece>(t));
         while (w) {
-            int sq = __builtin_ctzll(w); 
+            int sq = __builtin_ctzll(w);
             score += val[t];
-            score += pst[t][sq ^ 56];          
+            score += pst[t][sq ^ 56];
             w &= w - 1;
         }
-        uint64_t b = boardptr->pieces[BLACK][t];
+
+        uint64_t b = board.pieceBB(BLACK, static_cast<Piece>(t));
         while (b) {
             int sq = __builtin_ctzll(b);
             score -= val[t];
-            score -= pst[t][sq];         
+            score -= pst[t][sq];
             b &= b - 1;
         }
     }
     return score;
 }
 
-int Engine::qsearch(int alpha, int beta) const {
+int Engine::qsearch(int alpha, int beta) {
     int eval = evaluate();
-    eval = (boardptr->toMove == WHITE) ? eval : -eval;
-    
-    if (eval>=beta) return beta;
-    if (eval>alpha) alpha = eval;
+    eval = (board.current() == WHITE) ? eval : -eval;
+
+    if (eval >= beta) { return beta; }
+    if (eval > alpha) { alpha = eval; }
 
     std::vector<MoveScore> moves;
     generateMoveScores(moves);
-    for (size_t i = 0; i < moves.size(); ++i) {
+    for (size_t i = 0; i < moves.size(); i++) {
         pickNext(moves, i);
-        const Move& move = moves[i].move;
-        if (!move.capture&&move.promo==EMPTY) continue;
-        
-        boardptr->makeMove(move);
+        const Move &move = moves[i].move;
+        if (!move.capture && move.promo == EMPTY) { continue; }
+
+        board.makeMove(move);
         int score = -qsearch(-beta, -alpha);
-        boardptr->undoMove();
-        if (score >= beta) return beta;
-        if (score > alpha) alpha = score;
+        board.undoMove();
+        if (score >= beta) { return beta; }
+        if (score > alpha) { alpha = score; }
     }
     return alpha;
 }
@@ -156,24 +152,52 @@ int Engine::qsearch(int alpha, int beta) const {
 int Engine::alphaBeta(int depth, int alpha, int beta) {
     if (depth == 0) {
         // int score = evaluate();
-        // return boardptr->toMove == WHITE ? score : -score;
+        // return board.current() == WHITE ? score : -score;
         return qsearch(alpha, beta);
     }
+
+    uint64_t key = board.hashKey();
+    TTEntry &entry = tt[key & (tt.size() - 1)];
+    Move ttMove;
+    if (entry.key == key) {
+        ttMove = entry.best;
+        if (entry.depth >= depth) {
+            if (entry.bound == EXACT) { return entry.score; }
+            if (entry.bound == LOWER && entry.score >= beta) { return beta; }
+            if (entry.bound == UPPER && entry.score <= alpha) { return alpha; }
+        }
+    }
+
     std::vector<MoveScore> moves;
     generateMoveScores(moves);
-    
-    if (moves.empty())
-        return boardptr->isChecked() ? -100000 - depth : 0;
 
-    for (size_t i = 0; i < moves.size(); ++i) {
-        pickNext(moves, i); 
-        const Move& move = moves[i].move;
-        boardptr->makeMove(move);
-        int score = -alphaBeta(depth-1, -beta, -alpha);
-        boardptr->undoMove();
-        if (score >= beta) return beta;
-        if (score > alpha) alpha = score;
+    if (moves.empty()) { return board.isChecked() ? -100000 - depth : 0; }
+
+    for (auto &ms : moves) {
+        if (ms.move.from == ttMove.from && ms.move.to == ttMove.to &&
+                ms.move.promo == ttMove.promo) {
+            ms.score = 1000000;
+        }
     }
+
+    int alphaO = alpha;
+    Move best;
+    for (size_t i = 0; i < moves.size(); i++) {
+        pickNext(moves, i);
+        const Move &move = moves[i].move;
+        board.makeMove(move);
+        int score = -alphaBeta(depth - 1, -beta, -alpha);
+        board.undoMove();
+        if (score >= beta) {
+            entry = {key, beta, depth, LOWER, move};
+            return beta;
+        }
+        if (score > alpha) {
+            alpha = score;
+            best = move;
+        }
+    }
+    entry = {key, alpha, depth, alpha > alphaO ? EXACT : UPPER, best};
     return alpha;
 }
 
@@ -181,18 +205,39 @@ bool Engine::bestMove(int depth, Move &best) {
     std::vector<MoveScore> moves;
     generateMoveScores(moves);
 
-    if (moves.empty()) return false;
+    if (moves.empty()) { return false; }
+
+    for (auto &ms : moves) {
+        if (ms.move.from == best.from && ms.move.to == best.to && ms.move.promo == best.promo) {
+            ms.score = 1000000;
+        }
+    }
+
     int alpha = -1000000;
     for (size_t i = 0; i < moves.size(); ++i) {
         pickNext(moves, i);
-        const Move& m = moves[i].move;
+        const Move &m = moves[i].move;
 
-        boardptr->makeMove(m);
-        int score = -alphaBeta(depth-1, -1000000, -alpha);
-        boardptr->undoMove();
+        board.makeMove(m);
+        int score = -alphaBeta(depth - 1, -1000000, -alpha);
+        board.undoMove();
 
-        if (score > alpha) { alpha = score; best = m; }
+        if (score > alpha) {
+            alpha = score;
+            best = m;
+        }
     }
 
     return true;
+}
+
+void Engine::saveTT(const std::string &path) const {
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(tt.data()), tt.size() * sizeof(TTEntry));
+}
+
+void Engine::loadTT(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { return; }
+    in.read(reinterpret_cast<char *>(tt.data()), tt.size() * sizeof(TTEntry));
 }
